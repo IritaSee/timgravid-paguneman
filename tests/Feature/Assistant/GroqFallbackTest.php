@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Assistant;
 
+use App\Models\AssistantConversation;
 use App\Models\HistoricalArticle;
 use App\Models\User;
 use App\Services\Assistant\AssistantServiceUnavailable;
@@ -10,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class GroqFallbackTest extends TestCase
@@ -105,6 +107,53 @@ class GroqFallbackTest extends TestCase
         }
     }
 
+    public function test_groq_receives_a_fact_from_deep_inside_a_long_article(): void
+    {
+        $this->longArticle();
+        $this->failOpenAi();
+
+        foreach (['Gapura kidul dirancang arsitek siapa?', 'Siapa arsitek gapura kidul?', 'Bagaimana arsitek merancang gapura kidul?'] as $question) {
+            $reply = app(ChatService::class)->reply($question, 'public', null);
+
+            $this->assertStringContainsString('Wirasuta', $this->lastGroqPrompt());
+            $this->assertSame('Sejarah Gapura Kidul', $reply['sources'][0]['title']);
+        }
+    }
+
+    public function test_groq_receives_sources_for_consecutive_follow_up_questions(): void
+    {
+        $article = $this->longArticle();
+        $this->failOpenAi();
+        $source = [
+            'title' => $article->title,
+            'url' => url('/artikel/' . $article->id),
+            'source_type' => 'article',
+            'source_id' => (string) $article->id,
+            'source_updated_at' => $article->updated_at->toISOString(),
+        ];
+        $conversation = AssistantConversation::create([
+            'uuid' => (string) Str::uuid(),
+            'session_hash' => 'session',
+            'audience' => 'public',
+            'title' => 'Gapura',
+        ]);
+
+        foreach (['Ceritakan gapura kidul', 'Kapan itu dibangun?'] as $previousQuestion) {
+            $conversation->messages()->create(['role' => 'user', 'content' => $previousQuestion]);
+            $conversation->messages()->create(['role' => 'assistant', 'content' => 'Jawaban [1].', 'sources' => [$source]]);
+
+            $reply = app(ChatService::class)->reply('Siapa arsiteknya?', 'public', null, $conversation->uuid, 'session');
+
+            $this->assertStringContainsString('Wirasuta', $this->lastGroqPrompt());
+            $this->assertSame('Sejarah Gapura Kidul', $reply['sources'][0]['title']);
+        }
+
+        $sent = count(Http::recorded());
+        app(ChatService::class)->reply('Apa itu bitcoin?', 'public', null, $conversation->uuid, 'session');
+        app(ChatService::class)->reply('Bagaimana cara memasak nasi goreng?', 'public', null, $conversation->uuid, 'session');
+        Http::assertSentCount($sent);
+    }
+
     public function test_the_original_error_is_kept_when_every_model_fails(): void
     {
         Http::fake([
@@ -136,6 +185,34 @@ class GroqFallbackTest extends TestCase
         } catch (AssistantServiceUnavailable) {
             Http::assertSentCount(1);
         }
+    }
+
+    private function longArticle(): HistoricalArticle
+    {
+        $filler = str_repeat('Gapura kidul berada di wilayah setempat. ', 80);
+
+        return HistoricalArticle::create([
+            'title' => 'Sejarah Gapura Kidul',
+            'slug' => 'sejarah-gapura-kidul',
+            'summary' => str_repeat('Ringkasan panjang gapura kidul. ', 40),
+            'content' => $filler . 'Arsitek bangunan ini bernama Wirasuta. ' . $filler,
+            'category' => 'Sejarah',
+            'is_published' => true,
+            'is_featured' => false,
+        ]);
+    }
+
+    private function failOpenAi(): void
+    {
+        Http::fake([
+            self::OPENAI => Http::response([], 500),
+            self::GROQ => $this->groqAnswer('Jawaban Groq [1].'),
+        ]);
+    }
+
+    private function lastGroqPrompt(): string
+    {
+        return Http::recorded()->last()[0]['messages'][0]['content'];
     }
 
     private function ask(): string

@@ -2,7 +2,7 @@
 
 The assistant supports Gemini, the OpenAI Responses API, and OpenAI-compatible chat-completions endpoints such as a local Ollama or llama-server instance. Laravel remains the only browser-facing API and handles authentication, authorization, redaction, source approval, deterministic operational lookups, and conversation storage. Chat history is kept in the TIMGRAVID database.
 
-Knowledge retrieval uses MySQL FULLTEXT over published historical articles and a bounded lookup over burial records explicitly approved for public use. Retrieval runs inside Laravel and MySQL, with no separate model or vector-search service to deploy. SQLite and other non-MySQL test databases use a `LIKE` fallback.
+Knowledge retrieval uses `LIKE` keyword matching over published historical articles and burial records explicitly approved for public use. Results are ranked by how many question words they match, and each article excerpt is taken from the part that best matches the question. Follow-up questions such as "Siapa arsiteknya?" also search with the previous question and its cited source titles. Retrieval runs inside Laravel and the database before any model is called, so it works the same for the primary provider and the Groq fallback.
 
 For sourced knowledge answers, the model is instructed to answer English questions in English and Indonesian questions in Indonesian. Questions in other languages, including Sundanese, receive answers in Indonesian. Deterministic responses and retrieval limitations remain separate from this model language policy.
 
@@ -69,7 +69,7 @@ Apply the assistant and article-search migrations:
 php artisan migrate --force
 ```
 
-MySQL receives a FULLTEXT index for `historical_articles`. Search matches published articles lexically and searches grave records only by names on records approved for public use. The assistant validates that each source is still published or approved and current before using it. This keyword retrieval is lighter to operate than vector search, though it may find fewer paraphrased matches.
+MySQL receives a FULLTEXT index for `historical_articles`, but the current search does not use it. Search matches published articles lexically and searches grave records only by names on records approved for public use. The assistant validates that each source is still published or approved and current before using it. This keyword retrieval is lighter to operate than vector search, though it may find fewer paraphrased matches.
 
 ## Data sent to the model provider
 
@@ -82,7 +82,7 @@ Do not approve a burial record for public AI search until the organization has a
 
 ## Provider routing and retrieval
 
-The `ASSISTANT_PROVIDER` value selects the primary model adapter: `gemini`, `openai`, or `openai_compatible`. Groq is used only as the optional fallback described above. Source retrieval remains inside Laravel and MySQL; it uses MySQL FULLTEXT for published articles and a bounded lookup for explicitly approved public burial records. Operational checks remain deterministic, read-only Laravel queries. The same grounding and redaction rules apply to every adapter.
+The `ASSISTANT_PROVIDER` value selects the primary model adapter: `gemini`, `openai`, or `openai_compatible`. Groq is used only as the optional fallback described above. Source retrieval remains inside Laravel and MySQL; it uses keyword matching for published articles and explicitly approved public burial records. Operational checks remain deterministic, read-only Laravel queries. The same grounding and redaction rules apply to every adapter.
 
 The Laravel chat API contract remains documented in [`docs/api/ai-assistant.openapi.yaml`](api/ai-assistant.openapi.yaml). Public chat is rate-limited to 6 requests/minute; staff chat is rate-limited to 20 requests/minute. Keep any provider-side production usage limits in the corresponding billing or service settings as well.
 
