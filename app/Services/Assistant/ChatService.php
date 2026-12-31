@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\GraveBlockStackingPolicy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class ChatService
@@ -601,6 +602,30 @@ class ChatService
     }
 
     private function completeChat(array $messages): string
+    {
+        try {
+            return $this->completeWithSelectedProvider($messages);
+        } catch (AssistantServiceUnavailable $exception) {
+            $fallback = app(GroqFallbackClient::class);
+
+            if (! $fallback->isConfigured()) {
+                throw $exception;
+            }
+
+            Log::warning('Assistant provider failed, trying the Groq fallback.', [
+                'provider' => config('assistant.provider'),
+                'reason' => $exception->getMessage(),
+            ]);
+
+            try {
+                return $fallback->chat($messages);
+            } catch (AssistantServiceUnavailable) {
+                throw $exception;
+            }
+        }
+    }
+
+    private function completeWithSelectedProvider(array $messages): string
     {
         $provider = (string) config('assistant.provider', 'gemini');
 
